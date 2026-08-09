@@ -35,7 +35,7 @@ export function ProgressBar({
 
   return (
     <View
-      className="w-full rounded-full bg-slate-800 overflow-hidden"
+      className="w-full rounded-full bg-onyx-3 overflow-hidden"
       style={{ height }}
     >
       <Animated.View

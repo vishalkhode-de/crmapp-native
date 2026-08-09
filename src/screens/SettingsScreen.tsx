@@ -1,34 +1,48 @@
-import Animated, { FadeIn, FadeOut, SlideInDown, SlideOutDown } from 'react-native-reanimated';
+import Animated, { FadeOut } from 'react-native-reanimated';
 import { View, Text, TextInput, ScrollView } from 'react-native';
-import { useState } from 'react';
-import { ArrowLeft, Plus, Trash2, Check, User, Palette } from 'lucide-react-native';
+import { useEffect, useState } from 'react';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { ArrowLeft, Plus, Trash2, Check, User, Palette, Bell, ChevronRight, UserPlus, ShieldCheck } from 'lucide-react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useStore, sportEmojis, sportColors } from '@/data/store';
-import { getCoachSports } from '@/data/mockDB';
+import { getTutorSports } from '@/data/mockDB';
 import { Pressable } from '@/components/ui/Pressable';
 import { Sheet } from '@/components/ui/Sheet';
 import { Avatar } from '@/components/ui/Avatar';
+import {
+  cancelDailyAttendanceNudge,
+  ensureAndroidNotificationChannel,
+  hasNotificationPermission,
+  requestNotificationPermissions,
+  scheduleDailyAttendanceNudge,
+} from '@/utils/notifications';
+
+const NUDGE_PREF_KEY = 'attendance_nudge_enabled';
 
 interface SettingsScreenProps {
   onClose: () => void;
+  onOpenTutorProfile: () => void;
+  onOpenRegisterTutor: () => void;
+  onOpenAdmin: () => void;
 }
 
-const stagger = {
-  hidden: {},
-  show: { transition: { staggerChildren: 0.05 } },
-};
-const fadeUp = {
-  hidden: { opacity: 0, y: 12 },
-  show: { opacity: 1, y: 0, transition: { duration: 0.4, ease: [0.22, 1, 0.36, 1] as const } },
-};
-
-export function SettingsScreen({ onClose }: SettingsScreenProps) {
-  const { db, currentCoachId, setCurrentCoachId, addSport, deleteSport } = useStore();
+export function SettingsScreen({ onClose, onOpenTutorProfile, onOpenRegisterTutor, onOpenAdmin }: SettingsScreenProps) {
+  const { db, currentTutorId, setCurrentTutorId, addSport, deleteSport } = useStore();
+  const insets = useSafeAreaInsets();
   const [addSportOpen, setAddSportOpen] = useState(false);
   const [newName, setNewName] = useState('');
   const [newColor, setNewColor] = useState(sportColors[0]);
   const [newEmoji, setNewEmoji] = useState(sportEmojis[0]);
 
-  const sports = getCoachSports(db, currentCoachId);
+  const [notifGranted, setNotifGranted] = useState(false);
+  const [nudgeEnabled, setNudgeEnabled] = useState(false);
+
+  useEffect(() => {
+    hasNotificationPermission().then(setNotifGranted);
+    AsyncStorage.getItem(NUDGE_PREF_KEY).then((v) => setNudgeEnabled(v === 'true'));
+  }, []);
+
+  const sports = getTutorSports(db, currentTutorId);
 
   const handleAddSport = () => {
     if (newName.trim()) {
@@ -40,17 +54,35 @@ export function SettingsScreen({ onClose }: SettingsScreenProps) {
     }
   };
 
+  const handleEnableNotifications = async () => {
+    await ensureAndroidNotificationChannel();
+    const granted = await requestNotificationPermissions();
+    setNotifGranted(granted);
+  };
+
+  const handleToggleNudge = async () => {
+    if (!notifGranted) {
+      await handleEnableNotifications();
+      return;
+    }
+    const next = !nudgeEnabled;
+    setNudgeEnabled(next);
+    await AsyncStorage.setItem(NUDGE_PREF_KEY, String(next));
+    if (next) {
+      await scheduleDailyAttendanceNudge(18, 0);
+    } else {
+      await cancelDailyAttendanceNudge();
+    }
+  };
+
   return (
-    <Animated.View
-      exiting={FadeOut}
-      className="absolute inset-0 z-50 bg-onyx flex flex-col"
-    >
+    <Animated.View exiting={FadeOut} className="absolute inset-0 z-50 bg-onyx flex flex-col">
       {/* Header */}
-      <View className="px-5 pt-14 pb-4 bg-onyx border-b border-white/10">
+      <View className="px-5 pb-4 bg-onyx border-b border-white/10" style={{ paddingTop: insets.top + 12 }}>
         <View className="flex flex-row items-center gap-3 mb-5">
           <Pressable
             onPress={onClose}
-            className="h-9 w-9 flex flex-row items-center justify-center rounded-full bg-onyx-2 border border-white/10 text-white"
+            className="h-9 w-9 flex flex-row items-center justify-center rounded-full bg-onyx-2 border border-white/10"
           >
             <ArrowLeft size={18} color="white" />
           </Pressable>
@@ -60,42 +92,112 @@ export function SettingsScreen({ onClose }: SettingsScreenProps) {
 
       <ScrollView className="flex-1 px-5 pb-10" showsVerticalScrollIndicator={false}>
         <View className="flex flex-col gap-5 pt-4 pb-12">
-          {/* Coach switcher */}
+          {/* Tutor account switcher */}
           <View>
             <View className="flex flex-row items-center gap-1.5 mb-3">
               <User size={12} color="rgba(255,255,255,0.6)" />
-              <Text className="text-white/60 text-xs font-semibold uppercase tracking-wide">Coach Account</Text>
+              <Text className="text-white/60 text-xs font-semibold uppercase tracking-wide">Tutor Account</Text>
             </View>
             <View className="flex flex-col gap-2">
-              {db.coaches.map((c) => {
-                const active = c.id === currentCoachId;
+              {db.tutors.map((t) => {
+                const active = t.id === currentTutorId;
                 return (
                   <Pressable
-                    key={c.id}
-                    onPress={() => setCurrentCoachId(c.id)}
+                    key={t.id}
+                    onPress={() => setCurrentTutorId(t.id)}
                     className="flex flex-row items-center gap-3 rounded-2xl p-4"
                     style={{
                       backgroundColor: active ? '#ccff0010' : '#1a1a1a',
                       borderWidth: 1, borderColor: active ? '#ccff0044' : '#2a2a2a',
                     }}
                   >
-                    <Avatar name={c.name} color={c.avatar_color} size={40} />
-                    <View className="flex-1 text-left">
-                      <Text className="text-white text-sm font-semibold">{c.name}</Text>
-                      <Text className="text-white/40 text-xs">{c.academy_name}</Text>
+                    <Avatar name={t.name} color={t.avatar_color} size={40} />
+                    <View className="flex-1">
+                      <Text className="text-white text-sm font-semibold">{t.name}</Text>
+                      <Text className="text-white/40 text-xs">{t.academy_name}</Text>
                     </View>
-                    {active && (
-                      <View>
-                        <Check size={18} color="#ccff00" />
-                      </View>
-                    )}
+                    {active && <Check size={18} color="#ccff00" />}
                   </Pressable>
                 );
               })}
+
+              <Pressable
+                onPress={onOpenRegisterTutor}
+                className="flex flex-row items-center gap-3 rounded-2xl p-4 border border-dashed border-white/15"
+              >
+                <View className="h-10 w-10 rounded-full bg-onyx-2 items-center justify-center">
+                  <UserPlus size={16} color="rgba(255,255,255,0.5)" />
+                </View>
+                <Text className="text-white/60 text-sm font-medium">Register another tutor</Text>
+              </Pressable>
+
+              <Pressable
+                onPress={onOpenTutorProfile}
+                className="flex flex-row items-center justify-between rounded-2xl bg-onyx-2 border border-white/10 p-4"
+              >
+                <Text className="text-white text-sm font-medium">Tutor Profile</Text>
+                <ChevronRight size={16} color="rgba(255,255,255,0.4)" />
+              </Pressable>
             </View>
             <Text className="text-white/30 text-[11px] mt-2 leading-relaxed">
-              Switching coaches simulates multi-tenant login. All data filters to the selected coach's batches, students, and finances.
+              Switching tutors simulates multi-tenant login. All data filters to the selected tutor's batches, students, and finances.
             </Text>
+          </View>
+
+          {/* Notifications */}
+          <View>
+            <View className="flex flex-row items-center gap-1.5 mb-3">
+              <Bell size={12} color="rgba(255,255,255,0.6)" />
+              <Text className="text-white/60 text-xs font-semibold uppercase tracking-wide">Notifications</Text>
+            </View>
+            {!notifGranted ? (
+              <Pressable
+                onPress={handleEnableNotifications}
+                className="flex flex-row items-center justify-between rounded-2xl bg-onyx-2 border border-white/10 p-4"
+              >
+                <View className="flex-1 pr-3">
+                  <Text className="text-white text-sm font-medium">Enable notifications</Text>
+                  <Text className="text-white/30 text-[11px] mt-0.5">Needed for event reminders and attendance nudges.</Text>
+                </View>
+                <ChevronRight size={16} color="rgba(255,255,255,0.4)" />
+              </Pressable>
+            ) : (
+              <Pressable
+                onPress={handleToggleNudge}
+                className="flex flex-row items-center justify-between rounded-2xl bg-onyx-2 border border-white/10 p-4"
+              >
+                <View className="flex-1 pr-3">
+                  <Text className="text-white text-sm font-medium">Daily attendance reminder</Text>
+                  <Text className="text-white/30 text-[11px] mt-0.5">A 6 PM nudge to mark today's attendance.</Text>
+                </View>
+                <View
+                  className="h-6 w-6 rounded-md items-center justify-center"
+                  style={{ backgroundColor: nudgeEnabled ? '#ccff00' : '#2a2a2a' }}
+                >
+                  {nudgeEnabled && <Check size={14} color="#121212" strokeWidth={3} />}
+                </View>
+              </Pressable>
+            )}
+          </View>
+
+          {/* Admin */}
+          <View>
+            <View className="flex flex-row items-center gap-1.5 mb-3">
+              <ShieldCheck size={12} color="rgba(255,255,255,0.6)" />
+              <Text className="text-white/60 text-xs font-semibold uppercase tracking-wide">Admin</Text>
+            </View>
+            <Pressable
+              onPress={onOpenAdmin}
+              className="flex flex-row items-center justify-between rounded-2xl bg-onyx-2 border border-white/10 p-4"
+            >
+              <View className="flex-1 pr-3">
+                <Text className="text-white text-sm font-medium">Admin Console</Text>
+                <Text className="text-white/30 text-[11px] mt-0.5">
+                  Approve tutor registrations, set verified badges. PIN-gated, local demo.
+                </Text>
+              </View>
+              <ChevronRight size={16} color="rgba(255,255,255,0.4)" />
+            </Pressable>
           </View>
 
           {/* Sport management */}
@@ -120,7 +222,7 @@ export function SettingsScreen({ onClose }: SettingsScreenProps) {
                   className="flex flex-row items-center gap-3 rounded-2xl bg-onyx-2 border border-white/10 p-3.5"
                 >
                   <View
-                    className="h-10 w-10 rounded-xl flex flex-row items-center justify-center text-lg"
+                    className="h-10 w-10 rounded-xl flex flex-row items-center justify-center"
                     style={{ backgroundColor: `${sport.color}1a`, borderWidth: 1, borderColor: `${sport.color}33` }}
                   >
                     <Text>{sport.emoji}</Text>
@@ -151,23 +253,23 @@ export function SettingsScreen({ onClose }: SettingsScreenProps) {
       <Sheet open={addSportOpen} onClose={() => setAddSportOpen(false)} title="Add New Sport">
         <View className="flex flex-col gap-4">
           <View>
-            <Text className="text-white/60 text-xs font-medium mb-1.5 block">Sport Name</Text>
+            <Text className="text-white/60 text-xs font-medium mb-1.5">Sport Name</Text>
             <TextInput
               value={newName}
               onChangeText={setNewName}
               placeholder="e.g. Basketball"
               placeholderTextColor="rgba(255,255,255,0.3)"
-              className="w-full bg-onyx-3 border border-white/10 rounded-xl p-3 text-sm text-white focus:outline-none"
+              className="w-full bg-onyx-3 border border-white/10 rounded-xl p-3 text-sm text-white"
             />
           </View>
           <View>
-            <Text className="text-white/60 text-xs font-medium mb-1.5 block">Emoji</Text>
+            <Text className="text-white/60 text-xs font-medium mb-1.5">Emoji</Text>
             <View className="flex flex-row flex-wrap gap-2">
               {sportEmojis.map((e) => (
                 <Pressable
                   key={e}
                   onPress={() => setNewEmoji(e)}
-                  className="h-10 w-10 rounded-xl flex flex-row items-center justify-center text-lg"
+                  className="h-10 w-10 rounded-xl flex flex-row items-center justify-center"
                   style={{
                     backgroundColor: newEmoji === e ? '#ccff0015' : '#222',
                     borderWidth: 1, borderColor: newEmoji === e ? '#ccff0044' : '#2a2a2a',
@@ -179,7 +281,7 @@ export function SettingsScreen({ onClose }: SettingsScreenProps) {
             </View>
           </View>
           <View>
-            <Text className="text-white/60 text-xs font-medium mb-1.5 block">Accent Color</Text>
+            <Text className="text-white/60 text-xs font-medium mb-1.5">Accent Color</Text>
             <View className="flex flex-row flex-wrap gap-2">
               {sportColors.map((c) => (
                 <Pressable

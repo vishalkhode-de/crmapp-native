@@ -1,4 +1,4 @@
-import Animated, { FadeIn, FadeOut, SlideInDown, SlideOutDown } from 'react-native-reanimated';
+import Animated, { SlideInDown } from 'react-native-reanimated';
 import { View, Text, TextInput, ScrollView } from 'react-native';
 import { useEffect, useMemo, useState } from 'react';
 import {
@@ -12,12 +12,14 @@ import {
 } from 'lucide-react-native';
 import { useStore } from '@/data/store';
 import {
-  getCoachBatches,
-  getCoachPayments,
-  getCoachStudents,
+  getTutorBatches,
+  getTutorPayments,
+  getTutorStudents,
   getOverduePayments,
   type Payment,
 } from '@/data/mockDB';
+import { getReminderBadge } from '@/utils/paymentReminders';
+import { isPositiveInteger } from '@/utils/validation';
 import { Avatar } from '@/components/ui/Avatar';
 import { Pressable } from '@/components/ui/Pressable';
 import { Skeleton } from '@/components/ui/Skeleton';
@@ -27,17 +29,8 @@ import { generateReceiptPDF } from '@/utils/reciept';
 
 type Tab = 'all' | 'paid' | 'pending';
 
-const stagger = {
-  hidden: {},
-  show: { transition: { staggerChildren: 0.04 } },
-};
-const fadeUp = {
-  hidden: { opacity: 0, y: 10 },
-  show: { opacity: 1, y: 0, transition: { duration: 0.35, ease: [0.22, 1, 0.36, 1] as const } },
-};
-
 export function FinanceScreen() {
-  const { db, recordPayment, addPayment, currentCoachId } = useStore();
+  const { db, recordPayment, addPayment, currentTutorId } = useStore();
   const [loading, setLoading] = useState(true);
   const [tab, setTab] = useState<Tab>('all');
   const [fabOpen, setFabOpen] = useState(false);
@@ -46,55 +39,57 @@ export function FinanceScreen() {
     setLoading(true);
     const t = setTimeout(() => setLoading(false), 600);
     return () => clearTimeout(t);
-  }, [currentCoachId]);
+  }, [currentTutorId]);
 
-  const coachPayments = getCoachPayments(db, currentCoachId);
-  const coach = db.coaches.find((c) => c.id === currentCoachId)!;
-  const overduePayments = getOverduePayments(db, currentCoachId);
+  const tutorPayments = getTutorPayments(db, currentTutorId);
+  const tutor = db.tutors.find((t) => t.id === currentTutorId);
+  const overduePayments = getOverduePayments(db, currentTutorId);
 
   const filtered = useMemo(() => {
-    const sorted = [...coachPayments].sort((a, b) => b.due_date.localeCompare(a.due_date));
+    const sorted = [...tutorPayments].sort((a, b) => b.due_date.localeCompare(a.due_date));
     if (tab === 'paid') return sorted.filter((p) => p.status === 'paid');
     if (tab === 'pending') return sorted.filter((p) => p.status === 'pending' || p.status === 'overdue');
     return sorted;
-  }, [coachPayments, tab]);
+  }, [tutorPayments, tab]);
 
-  const totalPaid = coachPayments.filter((p) => p.status === 'paid').reduce((s, p) => s + p.amount, 0);
-  const totalPending = coachPayments.filter((p) => p.status === 'pending').reduce((s, p) => s + p.amount, 0);
-  const totalOverdue = coachPayments.filter((p) => p.status === 'overdue').reduce((s, p) => s + p.amount, 0);
+  const totalPaid = tutorPayments.filter((p) => p.status === 'paid').reduce((s, p) => s + p.amount, 0);
+  const totalPending = tutorPayments.filter((p) => p.status === 'pending').reduce((s, p) => s + p.amount, 0);
+  const totalOverdue = tutorPayments.filter((p) => p.status === 'overdue').reduce((s, p) => s + p.amount, 0);
 
   const tabs: { id: Tab; label: string; count: number }[] = [
-    { id: 'all', label: 'All', count: coachPayments.length },
-    { id: 'paid', label: 'Paid', count: coachPayments.filter((p) => p.status === 'paid').length },
-    { id: 'pending', label: 'Pending / Overdue', count: coachPayments.filter((p) => p.status !== 'paid').length },
+    { id: 'all', label: 'All', count: tutorPayments.length },
+    { id: 'paid', label: 'Paid', count: tutorPayments.filter((p) => p.status === 'paid').length },
+    { id: 'pending', label: 'Pending / Overdue', count: tutorPayments.filter((p) => p.status !== 'paid').length },
   ];
 
   const handleGenerateReceipt = (paymentId: string) => {
     const payment = db.payments.find((p) => p.id === paymentId);
-    if (!payment || payment.status !== 'paid') return;
+    if (!payment || payment.status !== 'paid' || !tutor) return;
     const student = db.students.find((s) => s.id === payment.student_id);
     const batch = db.batches.find((b) => b.id === payment.batch_id);
     if (!student || !batch) return;
-    generateReceiptPDF({ payment, student, batch, coach });
+    generateReceiptPDF({ payment, student, batch, tutor });
   };
 
+  if (!tutor) return null;
+
   return (
-    <ScrollView className="flex-1 bg-onyx px-5 pt-14 pb-32" showsVerticalScrollIndicator={false}>
+    <View className="flex-1 bg-onyx px-5 pt-4 pb-32">
       <Animated.View entering={SlideInDown.duration(500)} className="mb-5">
         <Text className="font-display text-2xl font-bold text-white">Financial Hub</Text>
-        <Text className="text-white/40 text-sm mt-0.5">{coach.academy_name}</Text>
+        <Text className="text-white/40 text-sm mt-0.5">{tutor.academy_name}</Text>
       </Animated.View>
 
       {/* Summary cards */}
-      <Animated.View entering={SlideInDown.duration(500)} className="flex-row flex-wrap justify-start gap-2 mb-5">
+      <View className="flex-row flex-wrap justify-start gap-2 mb-5">
         <SummaryCard label="Collected" value={loading ? null : totalPaid} color="#ccff00" icon={<CheckCircle2 size={14} color="#ccff00" />} />
         <SummaryCard label="Pending" value={loading ? null : totalPending} color="#ffb020" icon={<Clock size={14} color="#ffb020" />} />
         <SummaryCard label="Overdue" value={loading ? null : totalOverdue} color="#ff4d4d" icon={<AlertTriangle size={14} color="#ff4d4d" />} />
-      </Animated.View>
+      </View>
 
       {/* Overdue follow-up widget */}
       {!loading && overduePayments.length > 0 && (
-        <Animated.View entering={SlideInDown.duration(500)} className="rounded-2xl bg-onyx-2 border border-white/10 p-4 mb-5">
+        <View className="rounded-2xl bg-onyx-2 border border-white/10 p-4 mb-5">
           <View className="flex flex-row items-center gap-2 mb-3">
             <AlertTriangle size={14} color="#ff4d4d" />
             <Text className="font-display text-sm font-bold text-white">Overdue Follow-ups</Text>
@@ -103,24 +98,26 @@ export function FinanceScreen() {
           <View className="flex flex-col gap-2">
             {overduePayments.slice(0, 3).map((p) => {
               const student = db.students.find((s) => s.id === p.student_id);
-              if (!student) return null;
+              const batch = db.batches.find((b) => b.id === p.batch_id);
+              if (!student || !batch) return null;
+              const badge = getReminderBadge(p, batch);
               return (
                 <View key={p.id} className="flex flex-row items-center gap-2.5 rounded-xl bg-onyx-2 border border-white/5 p-2.5">
                   <Avatar name={student.name} color={student.avatar_color} size={32} />
                   <View className="flex-1 min-w-0">
-                    <Text className="text-white text-xs font-semibold truncate">{student.name}</Text>
-                    <Text className="text-crimson text-[10px] font-medium">₹{p.amount.toLocaleString('en-IN')} · {p.invoice_no}</Text>
+                    <Text className="text-white text-xs font-semibold" numberOfLines={1}>{student.name}</Text>
+                    <Text className="text-crimson text-[10px] font-medium">₹{p.amount.toLocaleString('en-IN')} · {badge.label}</Text>
                   </View>
-                  <CommButtons student={student} coach={coach} context="fee" size={28} />
+                  <CommButtons student={student} tutor={tutor} context="fee" size={28} />
                 </View>
               );
             })}
           </View>
-        </Animated.View>
+        </View>
       )}
 
       {/* Tabs */}
-      <Animated.View entering={SlideInDown.duration(500)} className="flex flex-row gap-2 mb-4">
+      <View className="flex flex-row gap-2 mb-4">
         {tabs.map((t) => (
           <Pressable
             key={t.id}
@@ -140,7 +137,7 @@ export function FinanceScreen() {
             <Text className="text-[10px] text-white/30 mt-0.5">{t.count}</Text>
           </Pressable>
         ))}
-      </Animated.View>
+      </View>
 
       {/* Transaction list */}
       <View className="flex flex-col gap-2 pb-24">
@@ -149,7 +146,7 @@ export function FinanceScreen() {
           : filtered.length === 0
             ? (
               <View className="flex flex-col items-center justify-center py-16">
-                <Check size={32} color="rgba(255,255,255,0.3)" className="mb-2" />
+                <Check size={32} color="rgba(255,255,255,0.3)" style={{ marginBottom: 8 }} />
                 <Text className="text-sm text-white/30">No transactions in this view</Text>
               </View>
             )
@@ -178,13 +175,13 @@ export function FinanceScreen() {
         open={fabOpen}
         onClose={() => setFabOpen(false)}
         db={db}
-        currentCoachId={currentCoachId}
+        currentTutorId={currentTutorId}
         onSubmit={(studentId, batchId, amount, method) => {
           addPayment(studentId, batchId, amount, method);
           setFabOpen(false);
         }}
       />
-    </ScrollView>
+    </View>
   );
 }
 
@@ -231,11 +228,11 @@ function TransactionRow({
   const batch = db.batches.find((b) => b.id === payment.batch_id);
   const [recordOpen, setRecordOpen] = useState(false);
   const overdue = payment.status === 'overdue';
+  const badge = batch ? getReminderBadge(payment, batch) : null;
 
   return (
     <>
-      <Animated.View
-        entering={SlideInDown.duration(500)}
+      <View
         className="flex flex-row items-center gap-3 rounded-2xl p-3"
         style={{
           backgroundColor: overdue ? '#ff4d4d0d' : '#1a1a1a',
@@ -245,7 +242,7 @@ function TransactionRow({
         {student && <Avatar name={student.name} color={student.avatar_color} size={38} />}
         <View className="flex-1 min-w-0">
           <View className="flex flex-row items-center gap-2">
-            <Text className="text-white text-sm font-semibold truncate">{student?.name}</Text>
+            <Text className="text-white text-sm font-semibold" numberOfLines={1}>{student?.name}</Text>
             {overdue && (
               <View className="flex flex-row items-center gap-0.5 bg-crimson/20 px-1.5 py-0.5 rounded-full">
                 <AlertTriangle size={9} color="#ff4d4d" />
@@ -254,8 +251,11 @@ function TransactionRow({
             )}
           </View>
           <Text className="text-white/40 text-[11px]">{batch?.sport_type} · {payment.invoice_no}</Text>
+          {badge && payment.status !== 'paid' && (
+            <Text className="text-[10px] font-medium mt-0.5" style={{ color: badge.color }}>{badge.label}</Text>
+          )}
         </View>
-        <View className="text-right shrink-0">
+        <View className="items-end shrink-0">
           <View className="flex flex-row items-center justify-end">
             <IndianRupee size={10} color="white" />
             <Text className="text-white text-sm font-bold ml-0.5">
@@ -264,9 +264,10 @@ function TransactionRow({
           </View>
           {payment.status === 'paid' ? (
             <View className="flex flex-row items-center justify-end gap-1.5 mt-0.5">
-              <Text className="text-lime text-[10px] flex flex-row items-center gap-0.5">
-                <Check size={9} color="#ccff00" /> {payment.method}
-              </Text>
+              <View className="flex flex-row items-center gap-0.5">
+                <Check size={9} color="#ccff00" />
+                <Text className="text-lime text-[10px]">{payment.method}</Text>
+              </View>
               <Pressable
                 onPress={onGenerateReceipt}
                 className="flex flex-row items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-lime/10 border border-lime/30"
@@ -284,7 +285,7 @@ function TransactionRow({
             </Pressable>
           )}
         </View>
-      </Animated.View>
+      </View>
 
       {/* Quick record sheet */}
       <Sheet open={recordOpen} onClose={() => setRecordOpen(false)} title="Record Payment">
@@ -327,38 +328,41 @@ function RecordPaymentSheet({
   open,
   onClose,
   db,
-  currentCoachId,
+  currentTutorId,
   onSubmit,
 }: {
   open: boolean;
   onClose: () => void;
   db: ReturnType<typeof useStore>['db'];
-  currentCoachId: string;
+  currentTutorId: string;
   onSubmit: (studentId: string, batchId: string, amount: number, method: 'cash' | 'upi' | 'card') => void;
 }) {
   const [studentId, setStudentId] = useState('');
   const [amount, setAmount] = useState('');
   const [method, setMethod] = useState<'cash' | 'upi' | 'card'>('cash');
+  const [error, setError] = useState('');
 
-  const students = getCoachStudents(db, currentCoachId);
-  const batches = getCoachBatches(db, currentCoachId);
+  const students = getTutorStudents(db, currentTutorId);
+  const batches = getTutorBatches(db, currentTutorId);
   const student = students.find((s) => s.id === studentId);
   const batch = student ? batches.find((b) => b.id === student.batch_id) : null;
 
   const handleSubmit = () => {
-    if (studentId && amount && batch) {
-      onSubmit(studentId, batch.id, parseInt(amount), method);
-      setStudentId('');
-      setAmount('');
-      setMethod('cash');
-    }
+    if (!studentId) return setError('Select a student.');
+    if (!batch) return setError('Selected student has no active batch.');
+    if (!isPositiveInteger(amount)) return setError('Enter a valid amount.');
+    setError('');
+    onSubmit(studentId, batch.id, parseInt(amount, 10), method);
+    setStudentId('');
+    setAmount('');
+    setMethod('cash');
   };
 
   return (
     <Sheet open={open} onClose={onClose} title="Record New Payment">
       <View className="flex flex-col gap-4">
         <View>
-          <Text className="text-white/40 text-xs font-medium mb-1.5 block">Student</Text>
+          <Text className="text-white/40 text-xs font-medium mb-1.5">Student</Text>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} className="flex flex-row" contentContainerStyle={{ gap: 8 }}>
             {students.map((s) => (
               <Pressable
@@ -379,21 +383,21 @@ function RecordPaymentSheet({
           </ScrollView>
         </View>
         <View>
-          <Text className="text-white/40 text-xs font-medium mb-1.5 block">Amount (₹)</Text>
+          <Text className="text-white/40 text-xs font-medium mb-1.5">Amount (₹)</Text>
           <TextInput
             keyboardType="numeric"
             value={amount}
             onChangeText={setAmount}
             placeholder={batch ? batch.monthly_fee.toString() : '0'}
             placeholderTextColor="rgba(255,255,255,0.3)"
-            className="w-full bg-onyx-3 border border-white/10 rounded-xl p-3 text-sm text-white focus:outline-none"
+            className="w-full bg-onyx-3 border border-white/10 rounded-xl p-3 text-sm text-white"
           />
           {batch && (
             <Text className="text-white/30 text-[10px] mt-1">Suggested: ₹{batch.monthly_fee}</Text>
           )}
         </View>
         <View>
-          <Text className="text-white/40 text-xs font-medium mb-1.5 block">Method</Text>
+          <Text className="text-white/40 text-xs font-medium mb-1.5">Method</Text>
           <View className="flex-row flex-wrap justify-start gap-2">
             {(['cash', 'upi', 'card'] as const).map((m) => (
               <Pressable
@@ -416,6 +420,11 @@ function RecordPaymentSheet({
             ))}
           </View>
         </View>
+        {!!error && (
+          <View className="rounded-xl bg-crimson/10 border border-crimson/30 px-4 py-3">
+            <Text className="text-crimson text-xs font-medium">{error}</Text>
+          </View>
+        )}
         <Pressable
           onPress={handleSubmit}
           className="w-full bg-lime py-3 rounded-xl"

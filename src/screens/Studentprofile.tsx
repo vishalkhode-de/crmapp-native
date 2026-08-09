@@ -12,20 +12,25 @@ import {
   Phone,
   Plus,
   StickyNote,
+  UserX,
+  UserCheck,
   X,
 } from 'lucide-react-native';
 import { useState } from 'react';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useStore } from '@/data/store';
 import {
-  getCoachBatches,
+  getTutorBatches,
   type Student,
   type StudentLog,
 } from '@/data/mockDB';
 import { Avatar } from '@/components/ui/Avatar';
 import { Pressable } from '@/components/ui/Pressable';
 import { Sheet } from '@/components/ui/Sheet';
+import { ProgressBar } from '@/components/ui/ProgressBar';
 import { generateReceiptPDF } from '@/utils/reciept';
 import { CommButtons } from '@/components/ui/CommButtons';
+import { getReminderBadge } from '@/utils/paymentReminders';
 
 interface StudentProfileProps {
   student: Student;
@@ -40,16 +45,18 @@ export function StudentProfile({
     db,
     addLog,
     transferStudent,
-    currentCoachId,
+    setStudentStatus,
+    currentTutorId,
   } = useStore();
+  const insets = useSafeAreaInsets();
 
-  const coach = db.coaches.find(
-    (item) => item.id === currentCoachId
+  const tutor = db.tutors.find(
+    (item) => item.id === currentTutorId
   )!;
 
-  const batches = getCoachBatches(
+  const batches = getTutorBatches(
     db,
-    currentCoachId
+    currentTutorId
   );
 
   const liveStudent =
@@ -73,6 +80,8 @@ export function StudentProfile({
 
   const [transferBatchId, setTransferBatchId] =
     useState('');
+
+  const [deactivateConfirmOpen, setDeactivateConfirmOpen] = useState(false);
 
   const logs = db.student_logs
     .filter(
@@ -158,6 +167,19 @@ export function StudentProfile({
     setTransferBatchId('');
   };
 
+  const handleToggleStatus = () => {
+    if (liveStudent.status === 'active') {
+      setDeactivateConfirmOpen(true);
+    } else {
+      setStudentStatus(liveStudent.id, 'active');
+    }
+  };
+
+  const handleConfirmDeactivate = () => {
+    setStudentStatus(liveStudent.id, 'inactive');
+    setDeactivateConfirmOpen(false);
+  };
+
   const handleGenerateReceipt = (
     paymentId: string
   ) => {
@@ -182,7 +204,7 @@ export function StudentProfile({
       payment,
       student: liveStudent,
       batch: paymentBatch,
-      coach,
+      tutor,
     });
   };
 
@@ -192,7 +214,7 @@ export function StudentProfile({
       className="absolute inset-0 z-50 bg-onyx flex flex-col"
     >
       {/* Header */}
-      <View className="px-5 pt-12 pb-5 bg-onyx border-b border-white/10">
+      <View className="px-5 pb-5 bg-onyx border-b border-white/10" style={{ paddingTop: insets.top + 12 }}>
         <View className="flex flex-row items-center gap-3">
           <Pressable
             onPress={onClose}
@@ -223,7 +245,7 @@ export function StudentProfile({
           />
 
           <View className="flex-1 min-w-0">
-            <Text className="text-white text-xl font-bold truncate">
+            <Text className="text-white text-xl font-bold" numberOfLines={1}>
               {liveStudent.name}
             </Text>
 
@@ -249,7 +271,7 @@ export function StudentProfile({
           {/* WhatsApp + Call */}
           <CommButtons
             student={liveStudent}
-            coach={coach}
+            tutor={tutor}
             size={32}
           />
         </View>
@@ -288,6 +310,47 @@ export function StudentProfile({
               label="Guardian"
               value={liveStudent.guardian}
             />
+
+            <InfoRow
+              icon={<Phone size={14} color="rgba(255,255,255,0.4)" />}
+              label="Guardian Phone"
+              value={liveStudent.guardian_phone || 'Not provided'}
+            />
+          </View>
+
+          {/* Status */}
+          <View className="rounded-2xl bg-onyx-2 border border-white/10 p-4 flex flex-row items-center justify-between">
+            <View className="flex-1 pr-3">
+              <Text className="text-white/80 text-sm font-semibold">
+                {liveStudent.status === 'active' ? 'Active Student' : 'Inactive'}
+              </Text>
+              <Text className="text-white/30 text-[11px] mt-0.5">
+                {liveStudent.status === 'active'
+                  ? 'Counted in enrollment and active-student totals.'
+                  : 'Hidden from the default roster. History is preserved.'}
+              </Text>
+            </View>
+            <Pressable
+              onPress={handleToggleStatus}
+              className="flex flex-row items-center gap-1.5 px-3 py-2 rounded-xl"
+              style={{
+                backgroundColor: liveStudent.status === 'active' ? '#ff4d4d1a' : '#ccff001a',
+                borderWidth: 1,
+                borderColor: liveStudent.status === 'active' ? '#ff4d4d33' : '#ccff0033',
+              }}
+            >
+              {liveStudent.status === 'active' ? (
+                <UserX size={14} color="#ff4d4d" />
+              ) : (
+                <UserCheck size={14} color="#ccff00" />
+              )}
+              <Text
+                className="text-xs font-semibold"
+                style={{ color: liveStudent.status === 'active' ? '#ff4d4d' : '#ccff00' }}
+              >
+                {liveStudent.status === 'active' ? 'Deactivate' : 'Reactivate'}
+              </Text>
+            </Pressable>
           </View>
 
           {/* Batch assignment */}
@@ -542,7 +605,11 @@ export function StudentProfile({
             </Text>
 
             <View className="flex flex-col gap-3">
-              {payments.map((payment) => (
+              {payments.map((payment) => {
+                const paymentBatch = batches.find((b) => b.id === payment.batch_id);
+                const badge = paymentBatch ? getReminderBadge(payment, paymentBatch) : null;
+
+                return (
                 <View
                   key={payment.id}
                   className="flex flex-row gap-3"
@@ -629,9 +696,21 @@ export function StudentProfile({
                         </Pressable>
                       )}
                     </View>
+
+                    {badge && payment.status !== 'paid' && (
+                      <View className="mt-2">
+                        <View className="flex flex-row items-center justify-between mb-1">
+                          <Text className="text-[10px] font-medium" style={{ color: badge.color }}>
+                            {badge.label}
+                          </Text>
+                        </View>
+                        <ProgressBar value={badge.progress} color={badge.color} height={4} />
+                      </View>
+                    )}
                   </View>
                 </View>
-              ))}
+                );
+              })}
             </View>
           </View>
         </View>
@@ -674,9 +753,9 @@ export function StudentProfile({
             numberOfLines={4}
             value={newLog}
             onChangeText={setNewLog}
-            placeholder="Write your coaching note..."
+            placeholder="Write your tutoring note..."
             placeholderTextColor="rgba(255,255,255,0.3)"
-            className="bg-onyx-3 border border-white/10 rounded-xl p-3 text-sm text-white focus:outline-none"
+            className="bg-onyx-3 border border-white/10 rounded-xl p-3 text-sm text-white"
             style={{ minHeight: 100, textAlignVertical: 'top' }}
           />
 
@@ -824,6 +903,33 @@ export function StudentProfile({
           </Pressable>
         </View>
       </Sheet>
+
+      {/* Deactivate confirmation */}
+      <Sheet
+        open={deactivateConfirmOpen}
+        onClose={() => setDeactivateConfirmOpen(false)}
+        title="Deactivate Student"
+      >
+        <View className="flex flex-col gap-4">
+          <Text className="text-white/60 text-sm leading-relaxed">
+            {liveStudent.name} will be hidden from the default student list and excluded from active-enrollment
+            counts and batch capacity. Attendance, payment, and log history are kept and can be restored anytime by
+            reactivating.
+          </Text>
+          <Pressable
+            onPress={handleConfirmDeactivate}
+            className="w-full bg-crimson py-3 rounded-xl"
+          >
+            <Text className="text-white font-semibold text-center text-sm">Deactivate Student</Text>
+          </Pressable>
+          <Pressable
+            onPress={() => setDeactivateConfirmOpen(false)}
+            className="w-full bg-onyx-3 border border-white/10 py-3 rounded-xl"
+          >
+            <Text className="text-white/70 font-medium text-center text-sm">Cancel</Text>
+          </Pressable>
+        </View>
+      </Sheet>
     </Animated.View>
   );
 }
@@ -869,7 +975,7 @@ function InfoRow({
           {label}
         </Text>
 
-        <Text className="text-white/70 text-xs truncate">
+        <Text className="text-white/70 text-xs" numberOfLines={1}>
           {value}
         </Text>
       </View>

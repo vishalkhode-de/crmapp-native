@@ -17,7 +17,7 @@ export function Skeleton({ className = '' }: { className?: string }) {
 
   return (
     <Animated.View
-      className={`bg-slate-700 rounded-xl ${className}`}
+      className={`bg-onyx-3 rounded-xl ${className}`}
       style={rStyle}
     />
   );
@@ -38,7 +38,7 @@ export function SkeletonText({ lines = 3 }: { lines?: number }) {
 
 export function SkeletonCard() {
   return (
-    <View className="rounded-2xl bg-slate-800 p-4 flex-col gap-3">
+    <View className="rounded-2xl bg-onyx-2 p-4 flex-col gap-3">
       <View className="flex-row items-center gap-3">
         <Skeleton className="h-10 w-10 rounded-full" />
         <View className="flex-1 flex-col gap-2">

@@ -34,9 +34,10 @@ export function Pressable({ children, scale = 0.95, className, style, ...rest }:
       onPressIn={handlePressIn}
       onPressOut={handlePressOut}
       className={className}
+      style={style}
       {...rest}
     >
-      <Animated.View style={[style, { transform: [{ scale: animatedScale }] }]}>
+      <Animated.View style={{ transform: [{ scale: animatedScale }] }}>
         {children}
       </Animated.View>
     </RNPressable>

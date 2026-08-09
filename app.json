@@ -5,9 +5,13 @@
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
-    "userInterfaceStyle": "light",
+    "userInterfaceStyle": "dark",
     "ios": {
-      "supportsTablet": true
+      "supportsTablet": true,
+      "bundleIdentifier": "com.anonymous.crmappnative",
+      "infoPlist": {
+        "LSApplicationQueriesSchemes": ["whatsapp", "tel"]
+      }
     },
     "android": {
       "adaptiveIcon": {
@@ -23,7 +27,20 @@
       "favicon": "./assets/favicon.png"
     },
     "plugins": [
-      "expo-sharing"
+      "expo-sharing",
+      [
+        "expo-notifications",
+        {
+          "color": "#ccff00"
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Allow this app to access your photos to add certification/credential images to your tutor profile.",
+          "cameraPermission": false
+        }
+      ]
     ],
     "extra": {
       "eas": {

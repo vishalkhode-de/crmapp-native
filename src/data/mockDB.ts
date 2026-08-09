@@ -1,28 +1,47 @@
-// Relational mock database mirroring a Supabase schema.
-// Tables: coaches, sports, batches, students, attendance, payments, student_logs, events, notifications
-// Multi-tenant: all data is scoped by coach_id. The store filters by currentCoachId.
+// Relational domain model mirroring a future Supabase schema.
+// Tables: tutors, sports, batches, students, attendance, payments, student_logs, events, notifications
+// Multi-tenant: all data is scoped by tutor_id. The store filters by currentTutorId.
 
 export type SportType = string;
 
-export interface Coach {
+export type TutorApprovalStatus = 'pending' | 'approved' | 'rejected';
+
+export interface Tutor {
   id: string;
   name: string;
   email: string;
+  phone: string;
+  postal_code: string;
   avatar_color: string;
   academy_name: string;
+  bio?: string;
+  /** Gate on platform access. Real cross-device admin control needs Supabase — see AdminConsole. */
+  status: TutorApprovalStatus;
+  /** Admin-controlled credibility badge shown on Community cards — distinct from `status`. */
+  verified: boolean;
+  /** Self-declared credentials/achievements, e.g. "State finalist". Max 5, unverified claims. */
+  title_tags: string[];
+  /** Local file URIs for up to 3 compressed certification/credential images. */
+  certification_image_uris: string[];
 }
 
 export interface Sport {
   id: string;
-  coach_id: string;
+  tutor_id: string;
   name: string;
   color: string;
   emoji: string;
 }
 
-export interface Batch {
+export interface PaymentReminderPolicy {
+  reminder_before_days: number;
+  reminder_on_due: boolean;
+  reminder_overdue_after_days: number;
+}
+
+export interface Batch extends PaymentReminderPolicy {
   id: string;
-  coach_id: string;
+  tutor_id: string;
   title: string;
   sport_id: string;
   sport_type: string;
@@ -36,11 +55,13 @@ export interface Batch {
 export interface Student {
   id: string;
   batch_id: string;
-  coach_id: string;
+  tutor_id: string;
   name: string;
   age: number;
   phone: string;
   guardian: string;
+  /** Who fee/session reminders should actually reach — falls back to `phone` only if genuinely absent. */
+  guardian_phone: string;
   email: string;
   joined_date: string;
   avatar_color: string;
@@ -70,7 +91,7 @@ export interface Payment {
 export interface StudentLog {
   id: string;
   student_id: string;
-  coach_id: string;
+  tutor_id: string;
   note: string;
   created_at: string;
   tag: 'progress' | 'behavior' | 'injury' | 'general';
@@ -78,19 +99,28 @@ export interface StudentLog {
 
 export interface EventItem {
   id: string;
-  coach_id: string;
+  tutor_id: string;
   title: string;
   date: string;
   time: string;
   description: string;
   target_batch_ids: string[];
+  /** Individually targeted students, in addition to whole target_batch_ids — the two are unioned, not exclusive. */
+  target_student_ids: string[];
   created_at: string;
+}
+
+/** All students an event reaches: everyone in a targeted batch, plus anyone individually targeted. */
+export function getEventTargetStudents(db: DB, event: EventItem): Student[] {
+  const batchIds = new Set(event.target_batch_ids);
+  const individualIds = new Set(event.target_student_ids);
+  return db.students.filter((s) => batchIds.has(s.batch_id) || individualIds.has(s.id));
 }
 
 export interface NotificationLog {
   id: string;
   event_id: string;
-  coach_id: string;
+  tutor_id: string;
   student_id: string;
   message: string;
   channel: 'push' | 'whatsapp' | 'sms';
@@ -99,7 +129,7 @@ export interface NotificationLog {
 }
 
 export interface DB {
-  coaches: Coach[];
+  tutors: Tutor[];
   sports: Sport[];
   batches: Batch[];
   students: Student[];
@@ -108,6 +138,26 @@ export interface DB {
   student_logs: StudentLog[];
   events: EventItem[];
   notifications: NotificationLog[];
+}
+
+export const DEFAULT_PAYMENT_POLICY: PaymentReminderPolicy = {
+  reminder_before_days: 3,
+  reminder_on_due: true,
+  reminder_overdue_after_days: 2,
+};
+
+export function createEmptyDB(): DB {
+  return {
+    tutors: [],
+    sports: [],
+    batches: [],
+    students: [],
+    attendance: [],
+    payments: [],
+    student_logs: [],
+    events: [],
+    notifications: [],
+  };
 }
 
 const today = new Date();
@@ -164,15 +214,15 @@ const sportDefs: SportDef[] = [
   { name: 'Swimming', color: '#00e5ff', emoji: '🏊' },
 ];
 
-function buildCoachData(
-  coach: Coach,
-  coachPrefix: string,
+function buildTutorData(
+  tutor: Tutor,
+  tutorPrefix: string,
   batchDefs: { title: string; sportIdx: number; time: string; days: string; capacity: number; fee: number; count: number }[],
   studentStartIdx: number
 ): { sports: Sport[]; batches: Batch[]; students: Student[]; attendance: Attendance[]; payments: Payment[]; logs: StudentLog[] } {
   const sports: Sport[] = sportDefs.map((s, i) => ({
-    id: `${coachPrefix}_sport_${i}`,
-    coach_id: coach.id,
+    id: `${tutorPrefix}_sport_${i}`,
+    tutor_id: tutor.id,
     name: s.name,
     color: s.color,
     emoji: s.emoji,
@@ -181,8 +231,8 @@ function buildCoachData(
   const batches: Batch[] = batchDefs.map((b, i) => {
     const sport = sports[b.sportIdx];
     return {
-      id: `${coachPrefix}_batch_${i + 1}`,
-      coach_id: coach.id,
+      id: `${tutorPrefix}_batch_${i + 1}`,
+      tutor_id: tutor.id,
       title: b.title,
       sport_id: sport.id,
       sport_type: sport.name,
@@ -191,6 +241,7 @@ function buildCoachData(
       capacity: b.capacity,
       monthly_fee: b.fee,
       color: sport.color,
+      ...DEFAULT_PAYMENT_POLICY,
     };
   });
 
@@ -203,11 +254,12 @@ function buildCoachData(
       students.push({
         id: `${b.id}_stu_${j}`,
         batch_id: b.id,
-        coach_id: coach.id,
+        tutor_id: tutor.id,
         name,
         age: 8 + (idx % 12),
         phone: `+91 9${(8000000000 + idx * 137).toString().slice(0, 9)}`,
         guardian: `${pick(firstNames, idx * 2 + 5)} ${pick(lastNames, idx * 3 + 2)}`,
+        guardian_phone: `+91 8${(7000000000 + idx * 173).toString().slice(0, 9)}`,
         email: `${name.toLowerCase().replace(/\s/g, '.')}@mail.com`,
         joined_date: iso(monthsAgo(2 + (idx % 8))),
         avatar_color: pick(avatarPalette, idx),
@@ -281,7 +333,7 @@ function buildCoachData(
           paid_date: paidDate,
           status,
           method,
-          invoice_no: `INV-${coachPrefix}-${(1000 + i * 4 + (3 - m)).toString()}`,
+          invoice_no: `INV-${tutorPrefix}-${(1000 + i * 4 + (3 - m)).toString()}`,
         });
       }
     });
@@ -307,7 +359,7 @@ function buildCoachData(
       logs.push({
         id: `log_${s.id}_${l}`,
         student_id: s.id,
-        coach_id: coach.id,
+        tutor_id: tutor.id,
         note: t.note,
         tag: t.tag,
         created_at: iso(d),
@@ -318,24 +370,39 @@ function buildCoachData(
   return { sports, batches, students, attendance, payments, logs };
 }
 
-function buildDB(): DB {
-  const coach1: Coach = {
-    id: 'coach_1',
-    name: 'Coach Marcus Reid',
+/** Sample data for local demo/testing only — never auto-loaded; a real app starts from `createEmptyDB()` and grows through tutor registration. */
+export function createDemoDB(): DB {
+  const tutor1: Tutor = {
+    id: 'tutor_1',
+    name: 'Marcus Reid',
     email: 'marcus@apexacademy.com',
+    phone: '+91 98200 11122',
+    postal_code: '400001',
     avatar_color: '#ccff00',
     academy_name: 'Apex Performance Academy',
+    bio: 'Boxing, cricket and dance coaching for ages 8-18.',
+    status: 'approved',
+    verified: true,
+    title_tags: ['12+ years experience', 'National-level boxing coach'],
+    certification_image_uris: [],
   };
 
-  const coach2: Coach = {
-    id: 'coach_2',
-    name: 'Coach Priya Sharma',
+  const tutor2: Tutor = {
+    id: 'tutor_2',
+    name: 'Priya Sharma',
     email: 'priya@elevatesports.com',
+    phone: '+91 98450 33344',
+    postal_code: '560001',
     avatar_color: '#00e5ff',
     academy_name: 'Elevate Sports Academy',
+    bio: 'Competitive swimming and gymnastics training.',
+    status: 'approved',
+    verified: true,
+    title_tags: ['State finalist', '8+ years experience'],
+    certification_image_uris: [],
   };
 
-  const c1Data = buildCoachData(coach1, 'c1', [
+  const t1Data = buildTutorData(tutor1, 't1', [
     { title: 'Elite Boxing Squad', sportIdx: 0, time: '06:00 - 07:30', days: 'Mon, Wed, Fri', capacity: 16, fee: 4500, count: 12 },
     { title: 'Junior Cricket Academy', sportIdx: 1, time: '16:00 - 18:00', days: 'Tue, Thu, Sat', capacity: 20, fee: 3500, count: 15 },
     { title: 'Contemporary Dance Crew', sportIdx: 2, time: '18:00 - 19:30', days: 'Mon, Wed, Fri', capacity: 14, fee: 3000, count: 10 },
@@ -344,7 +411,7 @@ function buildDB(): DB {
     { title: 'Sprint & Swim Conditioning', sportIdx: 5, time: '05:30 - 07:00', days: 'Tue, Thu, Sat', capacity: 15, fee: 4200, count: 11 },
   ], 0);
 
-  const c2Data = buildCoachData(coach2, 'c2', [
+  const t2Data = buildTutorData(tutor2, 't2', [
     { title: 'Advanced Cricket Clinic', sportIdx: 1, time: '06:00 - 08:00', days: 'Mon, Wed, Fri', capacity: 18, fee: 5000, count: 14 },
     { title: 'Rhythmic Gymnastics', sportIdx: 2, time: '16:00 - 17:30', days: 'Tue, Thu', capacity: 12, fee: 3800, count: 8 },
     { title: 'Competitive Swimming', sportIdx: 5, time: '05:00 - 06:30', days: 'Mon, Wed, Fri', capacity: 16, fee: 4800, count: 10 },
@@ -353,32 +420,35 @@ function buildDB(): DB {
   const events: EventItem[] = [
     {
       id: 'evt_1',
-      coach_id: coach1.id,
+      tutor_id: tutor1.id,
       title: 'Inter-Batch Boxing Championship',
       date: ymd(daysAhead(14)),
       time: '09:00',
       description: 'Annual boxing tournament across all boxing batches. Medals and certificates for winners.',
-      target_batch_ids: ['c1_batch_1'],
+      target_batch_ids: ['t1_batch_1'],
+      target_student_ids: [],
       created_at: iso(daysAgo(5)),
     },
     {
       id: 'evt_2',
-      coach_id: coach1.id,
+      tutor_id: tutor1.id,
       title: 'Cricket Selection Trials',
       date: ymd(daysAhead(7)),
       time: '07:00',
       description: 'Selection trials for the regional U-16 cricket tournament. Open to all cricket batch students.',
-      target_batch_ids: ['c1_batch_2'],
+      target_batch_ids: ['t1_batch_2'],
+      target_student_ids: [],
       created_at: iso(daysAgo(3)),
     },
     {
       id: 'evt_3',
-      coach_id: coach2.id,
+      tutor_id: tutor2.id,
       title: 'State Swimming Qualifiers',
       date: ymd(daysAhead(21)),
       time: '06:00',
       description: 'Qualifying rounds for the state-level swimming championship.',
-      target_batch_ids: ['c2_batch_3'],
+      target_batch_ids: ['t2_batch_3'],
+      target_student_ids: [],
       created_at: iso(daysAgo(2)),
     },
   ];
@@ -387,8 +457,8 @@ function buildDB(): DB {
     {
       id: 'ntf_1',
       event_id: 'evt_1',
-      coach_id: coach1.id,
-      student_id: 'c1_batch_1_stu_0',
+      tutor_id: tutor1.id,
+      student_id: 't1_batch_1_stu_0',
       message: 'Reminder: Inter-Batch Boxing Championship on ' + ymd(daysAhead(14)),
       channel: 'push',
       status: 'sent',
@@ -397,63 +467,61 @@ function buildDB(): DB {
   ];
 
   return {
-    coaches: [coach1, coach2],
-    sports: [...c1Data.sports, ...c2Data.sports],
-    batches: [...c1Data.batches, ...c2Data.batches],
-    students: [...c1Data.students, ...c2Data.students],
-    attendance: [...c1Data.attendance, ...c2Data.attendance],
-    payments: [...c1Data.payments, ...c2Data.payments],
-    student_logs: [...c1Data.logs, ...c2Data.logs],
+    tutors: [tutor1, tutor2],
+    sports: [...t1Data.sports, ...t2Data.sports],
+    batches: [...t1Data.batches, ...t2Data.batches],
+    students: [...t1Data.students, ...t2Data.students],
+    attendance: [...t1Data.attendance, ...t2Data.attendance],
+    payments: [...t1Data.payments, ...t2Data.payments],
+    student_logs: [...t1Data.logs, ...t2Data.logs],
     events,
     notifications,
   };
 }
 
-export const seedDB: DB = buildDB();
+// ===== Per-tutor filtered selectors =====
 
-// ===== Per-coach filtered selectors =====
-
-export function getCoachSports(db: DB, coachId: string): Sport[] {
-  return db.sports.filter((s) => s.coach_id === coachId);
+export function getTutorSports(db: DB, tutorId: string): Sport[] {
+  return db.sports.filter((s) => s.tutor_id === tutorId);
 }
 
-export function getCoachBatches(db: DB, coachId: string): Batch[] {
-  return db.batches.filter((b) => b.coach_id === coachId);
+export function getTutorBatches(db: DB, tutorId: string): Batch[] {
+  return db.batches.filter((b) => b.tutor_id === tutorId);
 }
 
-export function getCoachStudents(db: DB, coachId: string): Student[] {
-  return db.students.filter((s) => s.coach_id === coachId);
+export function getTutorStudents(db: DB, tutorId: string): Student[] {
+  return db.students.filter((s) => s.tutor_id === tutorId);
 }
 
-export function getCoachPayments(db: DB, coachId: string): Payment[] {
+export function getTutorPayments(db: DB, tutorId: string): Payment[] {
   return db.payments.filter((p) => {
     const student = db.students.find((s) => s.id === p.student_id);
-    return student?.coach_id === coachId;
+    return student?.tutor_id === tutorId;
   });
 }
 
-export function getCoachAttendance(db: DB, coachId: string): Attendance[] {
-  const batchIds = new Set(getCoachBatches(db, coachId).map((b) => b.id));
+export function getTutorAttendance(db: DB, tutorId: string): Attendance[] {
+  const batchIds = new Set(getTutorBatches(db, tutorId).map((b) => b.id));
   return db.attendance.filter((a) => batchIds.has(a.batch_id));
 }
 
-export function getCoachEvents(db: DB, coachId: string): EventItem[] {
-  return db.events.filter((e) => e.coach_id === coachId);
+export function getTutorEvents(db: DB, tutorId: string): EventItem[] {
+  return db.events.filter((e) => e.tutor_id === tutorId);
 }
 
-export function getCoachNotifications(db: DB, coachId: string): NotificationLog[] {
-  return db.notifications.filter((n) => n.coach_id === coachId);
+export function getTutorNotifications(db: DB, tutorId: string): NotificationLog[] {
+  return db.notifications.filter((n) => n.tutor_id === tutorId);
 }
 
-export function getMonthlyIncomeTrend(db: DB, coachId: string): { month: string; amount: number }[] {
+export function getMonthlyIncomeTrend(db: DB, tutorId: string): { month: string; amount: number }[] {
   const months: { month: string; amount: number }[] = [];
-  const coachPayments = getCoachPayments(db, coachId);
+  const tutorPayments = getTutorPayments(db, tutorId);
   for (let m = 5; m >= 0; m--) {
     const d = monthsAgo(m);
     const label = d.toLocaleString('en-US', { month: 'short' });
     const monthStart = new Date(d.getFullYear(), d.getMonth(), 1);
     const monthEnd = new Date(d.getFullYear(), d.getMonth() + 1, 1);
-    const amount = coachPayments
+    const amount = tutorPayments
       .filter((p) => p.status === 'paid' && p.paid_date)
       .filter((p) => {
         const pd = new Date(p.paid_date!);
@@ -465,35 +533,35 @@ export function getMonthlyIncomeTrend(db: DB, coachId: string): { month: string;
   return months;
 }
 
-export function getWeeklyAttendancePct(db: DB, coachId: string): number {
+export function getWeeklyAttendancePct(db: DB, tutorId: string): number {
   const weekAgo = daysAgo(7);
-  const recent = getCoachAttendance(db, coachId).filter((a) => new Date(a.date) >= weekAgo);
+  const recent = getTutorAttendance(db, tutorId).filter((a) => new Date(a.date) >= weekAgo);
   if (recent.length === 0) return 0;
   const present = recent.filter((a) => a.status === 'present').length;
   return Math.round((present / recent.length) * 100);
 }
 
-export function getMonthlyRevenue(db: DB, coachId: string): number {
+export function getMonthlyRevenue(db: DB, tutorId: string): number {
   const now = new Date();
   const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
-  return getCoachPayments(db, coachId)
+  return getTutorPayments(db, tutorId)
     .filter((p) => p.status === 'paid' && p.paid_date)
     .filter((p) => new Date(p.paid_date!) >= monthStart)
     .reduce((sum, p) => sum + p.amount, 0);
 }
 
-export function getOverdueAmount(db: DB, coachId: string): number {
-  return getCoachPayments(db, coachId)
+export function getOverdueAmount(db: DB, tutorId: string): number {
+  return getTutorPayments(db, tutorId)
     .filter((p) => p.status === 'overdue')
     .reduce((sum, p) => sum + p.amount, 0);
 }
 
-export function getOverduePayments(db: DB, coachId: string): Payment[] {
-  return getCoachPayments(db, coachId).filter((p) => p.status === 'overdue');
+export function getOverduePayments(db: DB, tutorId: string): Payment[] {
+  return getTutorPayments(db, tutorId).filter((p) => p.status === 'overdue');
 }
 
-export function getActiveStudentCount(db: DB, coachId: string): number {
-  return getCoachStudents(db, coachId).filter((s) => s.status === 'active').length;
+export function getActiveStudentCount(db: DB, tutorId: string): number {
+  return getTutorStudents(db, tutorId).filter((s) => s.status === 'active').length;
 }
 
 export function getBatchAbsenteeism(
@@ -518,4 +586,37 @@ export function getBatchAbsenteeism(
 export function getSportEmoji(name: string): string {
   const found = sportDefs.find((s) => s.name === name);
   return found?.emoji ?? '🏆';
+}
+
+/** Derived (not persisted) reminder status for a payment, based on its batch's reminder policy and today's date. */
+export type ReminderStatus =
+  | { kind: 'paid' }
+  | { kind: 'upcoming'; daysUntilDue: number; willRemindSoon: boolean }
+  | { kind: 'due_today' }
+  | { kind: 'overdue'; daysOverdue: number; reminderDue: boolean };
+
+export function getPaymentReminderStatus(payment: Payment, policy: PaymentReminderPolicy): ReminderStatus {
+  if (payment.status === 'paid') return { kind: 'paid' };
+
+  const due = new Date(payment.due_date);
+  const now = new Date();
+  const msPerDay = 1000 * 60 * 60 * 24;
+  const diffDays = Math.round((due.getTime() - now.getTime()) / msPerDay);
+
+  if (diffDays > 0) {
+    return {
+      kind: 'upcoming',
+      daysUntilDue: diffDays,
+      willRemindSoon: diffDays <= policy.reminder_before_days,
+    };
+  }
+  if (diffDays === 0) {
+    return { kind: 'due_today' };
+  }
+  const daysOverdue = -diffDays;
+  return {
+    kind: 'overdue',
+    daysOverdue,
+    reminderDue: daysOverdue >= policy.reminder_overdue_after_days,
+  };
 }

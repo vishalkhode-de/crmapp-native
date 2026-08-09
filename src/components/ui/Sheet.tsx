@@ -1,5 +1,5 @@
 import React, { useEffect } from 'react';
-import { View, Text, TouchableWithoutFeedback, ScrollView, Dimensions } from 'react-native';
+import { View, Text, TouchableWithoutFeedback, ScrollView, Dimensions, KeyboardAvoidingView, Platform } from 'react-native';
 import { X } from 'lucide-react-native';
 import { Pressable } from './Pressable';
 import Animated, { useAnimatedStyle, useSharedValue, withSpring, withTiming } from 'react-native-reanimated';
@@ -49,7 +49,7 @@ export function Sheet({ open, onClose, title, children }: SheetProps) {
       </TouchableWithoutFeedback>
 
       <Animated.View
-        className="absolute bottom-0 w-full bg-slate-800 rounded-t-3xl border-t border-white/10 max-h-[85%]"
+        className="absolute bottom-0 w-full bg-onyx-2 rounded-t-3xl border-t border-white/10 max-h-[85%]"
         style={sheetStyle}
       >
         <View className="items-center pt-3">
@@ -59,17 +59,20 @@ export function Sheet({ open, onClose, title, children }: SheetProps) {
           <Text className="text-lg font-bold text-white">{title}</Text>
           <Pressable
             onPress={onClose}
-            className="h-8 w-8 items-center justify-center rounded-full bg-slate-700"
+            className="h-8 w-8 items-center justify-center rounded-full bg-onyx-3"
           >
             <X size={16} color="rgba(255,255,255,0.6)" />
           </Pressable>
         </View>
-        <ScrollView
-          showsVerticalScrollIndicator={false}
-          contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 32, paddingTop: 8 }}
-        >
-          {children}
-        </ScrollView>
+        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={{ flexShrink: 1 }}>
+          <ScrollView
+            showsVerticalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
+            contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 32, paddingTop: 8 }}
+          >
+            {children}
+          </ScrollView>
+        </KeyboardAvoidingView>
       </Animated.View>
     </View>
   );

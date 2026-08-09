@@ -2,13 +2,13 @@ import * as Print from 'expo-print';
 import * as Sharing from 'expo-sharing';
 import { Alert } from 'react-native';
 
-import type { Payment, Student, Batch, Coach } from '@/data/mockDB';
+import type { Payment, Student, Batch, Tutor } from '@/data/mockDB';
 
 interface ReceiptData {
   payment: Payment;
   student: Student;
   batch: Batch;
-  coach: Coach;
+  tutor: Tutor;
 }
 
 export async function generateReceiptPDF(data: ReceiptData): Promise<void> {
@@ -23,7 +23,7 @@ export async function generateReceiptPDF(data: ReceiptData): Promise<void> {
 }
 
 function buildReceiptHTML(data: ReceiptData): string {
-  const { payment, student, batch, coach } = data;
+  const { payment, student, batch, tutor } = data;
   const receiptNo = payment.invoice_no || `REC-${payment.id}`;
   const date = payment.paid_date
     ? new Date(payment.paid_date).toLocaleDateString('en-US', {
@@ -41,9 +41,9 @@ function buildReceiptHTML(data: ReceiptData): string {
       .replace(/"/g, '&quot;')
       .replace(/'/g, '&#039;');
 
-  const academyName = escapeHTML(coach.academy_name);
-  const coachName = escapeHTML(coach.name);
-  const coachEmail = escapeHTML(coach.email);
+  const academyName = escapeHTML(tutor.academy_name);
+  const tutorName = escapeHTML(tutor.name);
+  const tutorEmail = escapeHTML(tutor.email);
   const studentName = escapeHTML(student.name);
   const sportType = escapeHTML(batch.sport_type);
   const batchTitle = escapeHTML(batch.title);
@@ -87,8 +87,8 @@ function buildReceiptHTML(data: ReceiptData): string {
       </div>
       <div style="padding:20px 28px 28px; border-top:1px solid #eeeeee; text-align:center;">
         <div style="font-size:10px; line-height:1.6; color:#aaaaaa;">This is a computer-generated receipt and does not require a physical signature.</div>
-        <div style="margin-top:8px; font-size:12px; color:#444444; font-weight:700;">${coachName}</div>
-        <div style="margin-top:2px; font-size:10px; color:#aaaaaa;">${coachEmail}</div>
+        <div style="margin-top:8px; font-size:12px; color:#444444; font-weight:700;">${tutorName}</div>
+        <div style="margin-top:2px; font-size:10px; color:#aaaaaa;">${tutorEmail}</div>
       </div>
     </div>
     </body>
