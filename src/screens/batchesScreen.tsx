@@ -1,6 +1,6 @@
 import Animated, { FadeIn, FadeOut, SlideInDown, SlideOutDown } from 'react-native-reanimated';
 import { View, Text, TextInput, ScrollView } from 'react-native';
-import { useEffect, useMemo, useState } from 'react';
+import { memo, useEffect, useMemo, useState } from 'react';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   Clock,
@@ -41,9 +41,7 @@ export function BatchesScreen({ onOpenRoster }: BatchesScreenProps) {
   const [createOpen, setCreateOpen] = useState(false);
 
   useEffect(() => {
-    setLoading(true);
-    const t = setTimeout(() => setLoading(false), 600);
-    return () => clearTimeout(t);
+    setLoading(false);
   }, [currentTutorId]);
 
   const batches = getTutorBatches(db, currentTutorId);
@@ -549,12 +547,14 @@ export function AttendanceRoster({ batch, onClose }: RosterProps) {
     return new Intl.DateTimeFormat('en-IN', { weekday: 'long' }).format(date);
   }, [todayStr]);
 
-  const getTodayStatus = (studentId: string): 'present' | 'absent' | null => {
-    const rec = db.attendance.find(
-      (a) => a.student_id === studentId && a.batch_id === batch.id && a.date === todayStr
-    );
-    return rec?.status ?? null;
-  };
+  const todayStatusByStudent = useMemo(() => {
+    const map = new Map<string, 'present' | 'absent'>();
+    for (const a of attendanceForToday) map.set(a.student_id, a.status);
+    return map;
+  }, [attendanceForToday]);
+
+  const getTodayStatus = (studentId: string): 'present' | 'absent' | null =>
+    todayStatusByStudent.get(studentId) ?? null;
 
   return (
     <>
@@ -735,7 +735,7 @@ function AttendanceSummaryCard({ label, value, color }: { label: string; value: 
   );
 }
 
-function RosterRow({
+const RosterRow = memo(function RosterRow({
   student,
   status,
   onMark,
@@ -788,4 +788,9 @@ function RosterRow({
       </View>
     </View>
   );
-}
+}, (prev, next) =>
+  prev.student.id === next.student.id &&
+  prev.student.name === next.student.name &&
+  prev.student.avatar_color === next.student.avatar_color &&
+  prev.status === next.status
+);

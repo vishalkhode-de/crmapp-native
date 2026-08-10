@@ -48,7 +48,7 @@ export function AppShell({ route, onRouteChange, onOpenSettings, children, overl
         {/* Screen content */}
         <ScrollView
           className="flex-1"
-          contentContainerStyle={{ paddingTop: insets.top, paddingBottom: 100 + insets.bottom }}
+          contentContainerStyle={{ paddingTop: insets.top + 56, paddingBottom: 100 + insets.bottom }}
           showsVerticalScrollIndicator={false}
         >
           <Animated.View key={route} entering={FadeIn.duration(280)} exiting={FadeOut.duration(280)}>

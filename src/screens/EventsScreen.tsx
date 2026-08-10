@@ -18,8 +18,7 @@ export function EventsScreen() {
   const [notifEventId, setNotifEventId] = useState<string | null>(null);
 
   useEffect(() => {
-    const t = setTimeout(() => setLoading(false), 600);
-    return () => clearTimeout(t);
+    setLoading(false);
   }, []);
 
   const events = useMemo(

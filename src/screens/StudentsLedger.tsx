@@ -48,9 +48,7 @@ export function StudentsLedger({ onOpenStudent, onAddStudent, onImportStudents }
   const [showInactive, setShowInactive] = useState(false);
 
   useEffect(() => {
-    setLoading(true);
-    const t = setTimeout(() => setLoading(false), 600);
-    return () => clearTimeout(t);
+    setLoading(false);
   }, [currentTutorId]);
 
   const tutor = db.tutors.find((t) => t.id === currentTutorId);

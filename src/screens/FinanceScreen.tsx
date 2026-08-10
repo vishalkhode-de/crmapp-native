@@ -1,6 +1,6 @@
 import Animated, { SlideInDown } from 'react-native-reanimated';
 import { View, Text, TextInput, ScrollView } from 'react-native';
-import { useEffect, useMemo, useState } from 'react';
+import { memo, useEffect, useMemo, useState } from 'react';
 import {
   Plus,
   IndianRupee,
@@ -16,7 +16,9 @@ import {
   getTutorPayments,
   getTutorStudents,
   getOverduePayments,
+  type Batch,
   type Payment,
+  type Student,
 } from '@/data/mockDB';
 import { getReminderBadge } from '@/utils/paymentReminders';
 import { isPositiveInteger } from '@/utils/validation';
@@ -36,14 +38,15 @@ export function FinanceScreen() {
   const [fabOpen, setFabOpen] = useState(false);
 
   useEffect(() => {
-    setLoading(true);
-    const t = setTimeout(() => setLoading(false), 600);
-    return () => clearTimeout(t);
+    setLoading(false);
   }, [currentTutorId]);
 
   const tutorPayments = getTutorPayments(db, currentTutorId);
   const tutor = db.tutors.find((t) => t.id === currentTutorId);
   const overduePayments = getOverduePayments(db, currentTutorId);
+
+  const studentsById = useMemo(() => new Map(db.students.map((s) => [s.id, s])), [db.students]);
+  const batchesById = useMemo(() => new Map(db.batches.map((b) => [b.id, b])), [db.batches]);
 
   const filtered = useMemo(() => {
     const sorted = [...tutorPayments].sort((a, b) => b.due_date.localeCompare(a.due_date));
@@ -97,8 +100,8 @@ export function FinanceScreen() {
           </View>
           <View className="flex flex-col gap-2">
             {overduePayments.slice(0, 3).map((p) => {
-              const student = db.students.find((s) => s.id === p.student_id);
-              const batch = db.batches.find((b) => b.id === p.batch_id);
+              const student = studentsById.get(p.student_id);
+              const batch = batchesById.get(p.batch_id);
               if (!student || !batch) return null;
               const badge = getReminderBadge(p, batch);
               return (
@@ -154,7 +157,8 @@ export function FinanceScreen() {
               <TransactionRow
                 key={payment.id}
                 payment={payment}
-                db={db}
+                student={studentsById.get(payment.student_id)}
+                batch={batchesById.get(payment.batch_id)}
                 onRecord={(method) => recordPayment(payment.id, method)}
                 onGenerateReceipt={() => handleGenerateReceipt(payment.id)}
               />
@@ -213,19 +217,19 @@ function SummaryCard({
   );
 }
 
-function TransactionRow({
+const TransactionRow = memo(function TransactionRow({
   payment,
-  db,
+  student,
+  batch,
   onRecord,
   onGenerateReceipt,
 }: {
   payment: Payment;
-  db: ReturnType<typeof useStore>['db'];
+  student: Student | undefined;
+  batch: Batch | undefined;
   onRecord: (method: 'cash' | 'upi' | 'card') => void;
   onGenerateReceipt: () => void;
 }) {
-  const student = db.students.find((s) => s.id === payment.student_id);
-  const batch = db.batches.find((b) => b.id === payment.batch_id);
   const [recordOpen, setRecordOpen] = useState(false);
   const overdue = payment.status === 'overdue';
   const badge = batch ? getReminderBadge(payment, batch) : null;
@@ -322,7 +326,13 @@ function TransactionRow({
       </Sheet>
     </>
   );
-}
+}, (prev, next) =>
+  prev.payment.id === next.payment.id &&
+  prev.payment.status === next.payment.status &&
+  prev.payment.method === next.payment.method &&
+  prev.student === next.student &&
+  prev.batch === next.batch
+);
 
 function RecordPaymentSheet({
   open,

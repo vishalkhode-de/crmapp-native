@@ -29,9 +29,7 @@ export function DashboardScreen({ onOpenOverdue }: DashboardScreenProps) {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    setLoading(true);
-    const t = setTimeout(() => setLoading(false), 700);
-    return () => clearTimeout(t);
+    setLoading(false);
   }, [currentTutorId]);
 
   const tutor = db.tutors.find((t) => t.id === currentTutorId);

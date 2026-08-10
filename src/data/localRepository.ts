@@ -38,6 +38,8 @@ function generateId(prefix: string): string {
  */
 export class LocalRepository implements Repository {
   private cache: DB | null = null;
+  private flushTimer: ReturnType<typeof setTimeout> | null = null;
+  private pendingFlush: Promise<void> | null = null;
 
   private async readDB(): Promise<DB> {
     if (this.cache) return this.cache;
@@ -52,15 +54,41 @@ export class LocalRepository implements Repository {
     return this.cache;
   }
 
-  private async writeDB(db: DB): Promise<void> {
+  /**
+   * Updates the in-memory cache immediately and returns as soon as that's
+   * done, so callers (and the UI state they drive) never wait on the
+   * AsyncStorage round-trip. The actual persistence is debounced — rapid
+   * successive mutations (e.g. marking a whole class's attendance) coalesce
+   * into a single JSON.stringify + write instead of one per tap.
+   */
+  private writeDB(db: DB): void {
     this.cache = db;
-    await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(db));
+    if (this.flushTimer) clearTimeout(this.flushTimer);
+    this.flushTimer = setTimeout(() => {
+      this.flushTimer = null;
+      this.pendingFlush = AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(db)).catch(() => {
+        // Best-effort: an in-memory mutation that fails to persist is retried
+        // on the next mutation's flush (this.cache already holds the latest state).
+      });
+    }, 300);
+  }
+
+  /** Immediately flushes any pending debounced write — call before anything that reads storage directly outside this class. */
+  async flush(): Promise<void> {
+    if (this.flushTimer) {
+      clearTimeout(this.flushTimer);
+      this.flushTimer = null;
+      if (this.cache) {
+        this.pendingFlush = AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(this.cache)).catch(() => {});
+      }
+    }
+    await this.pendingFlush;
   }
 
   private async mutate<T>(fn: (db: DB) => { db: DB; result: T }): Promise<T> {
     const current = await this.readDB();
     const { db, result } = fn(current);
-    await this.writeDB(db);
+    this.writeDB(db);
     return result;
   }
 
@@ -70,12 +98,14 @@ export class LocalRepository implements Repository {
 
   async loadDemoData(): Promise<DB> {
     const demo = createDemoDB();
-    await this.writeDB(demo);
+    this.writeDB(demo);
+    await this.flush();
     return demo;
   }
 
   async reset(): Promise<void> {
-    await this.writeDB(createEmptyDB());
+    this.writeDB(createEmptyDB());
+    await this.flush();
   }
 
   async getTutors(): Promise<Tutor[]> {
